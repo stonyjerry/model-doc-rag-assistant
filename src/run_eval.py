@@ -1,10 +1,45 @@
+import argparse
 import re
+from typing import Optional, List, Dict
 
+from document_loader import load_markdown_sections
+from model_docs import MODEL_DOC_CHUNKS
 from rag import MiniRAGAssistant
 from eval_questions import EVAL_QUESTIONS, UNKNOWN_QUESTIONS
 
 
 UNKNOWN_RESPONSE = "I don't know based on the provided model document."
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Run RAG evaluation on manual chunks or a markdown document."
+    )
+
+    parser.add_argument(
+        "--doc",
+        type=str,
+        default=None,
+        help=(
+            "Optional path to a markdown model document. "
+            "If provided, chunks are loaded from the markdown document. "
+            "If omitted, built-in manual chunks are used."
+        ),
+    )
+
+    return parser.parse_args()
+
+
+def load_chunks(doc_path: Optional[str]) -> List[Dict[str, str]]:
+    """
+    Load chunks either from a markdown document or from built-in manual chunks.
+    """
+    if doc_path:
+        print(f"Loading chunks from markdown document: {doc_path}")
+        return load_markdown_sections(doc_path)
+
+    print("Loading built-in manual chunks.")
+    return MODEL_DOC_CHUNKS
 
 
 def hit_at_k(retrieved_chunks, expected_citations, k):
@@ -13,29 +48,18 @@ def hit_at_k(retrieved_chunks, expected_citations, k):
 
 
 def parse_citations(answer):
-    """
-    Extract citations like [DOC-001], [DOC-005] from the final answer.
-    Returns a list of unique citation ids.
-    """
     citations = re.findall(r"\[(DOC-\d{3})\]", answer)
     return sorted(set(citations))
 
 
 def answer_citation_hit(answer, expected_citations):
-    """
-    Check whether the final answer cites at least one expected document.
-    """
     answer_citations = parse_citations(answer)
     return any(doc_id in answer_citations for doc_id in expected_citations)
 
 
 def is_unknown_answer(answer):
-    """
-    Check whether the model refused to answer because the document does not support it.
-    """
     normalized_answer = answer.strip().lower()
     normalized_unknown = UNKNOWN_RESPONSE.lower()
-
     return normalized_unknown in normalized_answer
 
 
@@ -138,7 +162,10 @@ def run_unknown_eval(assistant):
 
 
 def main():
-    assistant = MiniRAGAssistant()
+    args = parse_args()
+
+    chunks = load_chunks(args.doc)
+    assistant = MiniRAGAssistant(chunks=chunks)
 
     known_metrics = run_known_eval(assistant)
     unknown_metrics = run_unknown_eval(assistant)
@@ -147,7 +174,12 @@ def main():
     unknown_total = unknown_metrics["unknown_total"]
 
     print("\n" + "=" * 80)
-    print("OVERALL EVAL SUMMARY")
+
+    if args.doc:
+        print("OVERALL EVAL SUMMARY - MARKDOWN DOCUMENT")
+    else:
+        print("OVERALL EVAL SUMMARY - BUILT-IN MANUAL CHUNKS")
+
     print("=" * 80)
 
     print(
